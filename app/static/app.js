@@ -156,6 +156,9 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal()
 
 /* ── Download ──────────────────────────────────────────── */
 async function startDownload(url, mode, title) {
+  showTab('downloads');
+  toast(`⏳ Starting: ${title.slice(0, 40)}...`, 'info', 2000);
+
   try {
     const res = await fetch('/api/download', {
       method: 'POST',
@@ -173,9 +176,7 @@ async function startDownload(url, mode, title) {
     startProgressSSE(download_id);
 
     toast(`⬇ Download started: ${title.slice(0, 40)}`, 'success');
-
-    // Auto-switch to downloads tab
-    showTab('downloads');
+    renderDownloads(); // Make sure the new item shows up immediately
   } catch (err) {
     toast(`Download failed: ${err.message}`, 'error');
   }
@@ -255,7 +256,12 @@ function renderDownloadItem(download_id, status) {
       ${status.eta ? `<span>⏱ ${status.eta}</span>` : ''}
       ${status.filename ? `<span style="color:var(--text-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:300px;">📄 ${esc(status.filename)}</span>` : ''}
     </div>
-    ${status.error ? `<div class="error-msg">⚠ ${esc(status.error)}</div>` : ''}
+    ${status.error ? `
+      <div class="error-msg" style="display:flex;align-items:center;">
+        <span style="flex:1;">⚠ ${esc(status.error)}</span>
+        <button class="btn-outline" style="padding:4px 10px;font-size:0.7rem;" onclick="retryDownload('${download_id}')">Retry</button>
+      </div>
+    ` : ''}
   `;
 }
 
@@ -269,6 +275,24 @@ function updateActiveBadge() {
   const badge = document.getElementById('active-badge');
   badge.textContent = active;
   badge.style.display = active > 0 ? '' : 'none';
+}
+
+function retryDownload(id) {
+  const meta = state.downloads[id];
+  if (!meta) return;
+
+  const title = meta.title;
+  const url = meta.url;
+  const mode = meta.mode;
+
+  // Cleanup old download
+  const el = document.getElementById(`dl-${id}`);
+  if (el) el.remove();
+  delete state.downloads[id];
+  updateActiveBadge();
+
+  // Retry
+  startDownload(url, mode, title);
 }
 
 function clearFinishedDownloads() {

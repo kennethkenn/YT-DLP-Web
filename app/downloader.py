@@ -9,6 +9,37 @@ download_status: Dict[str, Dict[str, Any]] = {}
 _lock = threading.Lock()
 
 
+import re
+
+def _clean_title(title: str) -> str:
+    """Aggressively clean the title of common tags in brackets or parentheses."""
+    if not title:
+        return "video"
+    
+    # Common tags that signify metadata rather than content
+    tags = [
+        "official", "music video", "video", "audio", "lyric", "lyrics", 
+        "clip", "visualizer", "hd", "4k", "hq", "1080p", "720p", 
+        "explicit", "live", "performance", "remastered", "4k video", "hd video"
+    ]
+    
+    # Match any (...) or [...] that contains one of the tags
+    pattern = r"(?i)\s*[\(\[][^\]\)]*(?:" + "|".join(tags) + r")[^\]\)]*[\)\]]"
+    
+    # Apply cleaning
+    title = re.sub(pattern, "", title)
+    
+    # Clean up double spaces and trim
+    title = re.sub(r"\s+", " ", title).strip()
+    
+    return title
+
+def _clean_str(s: str) -> str:
+    """Remove ANSI escape codes such as color formatting."""
+    if not s:
+        return ""
+    return re.sub(r'\x1b\[[0-9;]*m', '', str(s)).strip()
+
 def _make_progress_hook(download_id: str):
     def progress_hook(d: dict):
         info = d.get("info_dict", {})
@@ -16,9 +47,9 @@ def _make_progress_hook(download_id: str):
             if d["status"] == "downloading":
                 download_status[download_id] = {
                     "status": "downloading",
-                    "percent": d.get("_percent_str", "0%").strip(),
-                    "speed": d.get("_speed_str", "").strip(),
-                    "eta": d.get("_eta_str", "").strip(),
+                    "percent": _clean_str(d.get("_percent_str", "0%")),
+                    "speed": _clean_str(d.get("_speed_str", "")),
+                    "eta": _clean_str(d.get("_eta_str", "")),
                     "filename": info.get("title", ""),
                 }
             elif d["status"] == "finished":
@@ -56,6 +87,10 @@ def _run_download_video(download_id: str, url: str, config: dict):
 
     opts = {
         "format": config["video_format"],
+        "replace_in_metadata": [
+            ("title", r"(?i)\s*[\(\[][^\]\)]*(?:Official|Audio|Lyric|Music|Explicit|Video|HD|4K|HQ|Live|Performance|Remastered|Lyrics|Clip|Visualizer|Lyric Video|Audio Video|Music Video|Official Video|Official Audio|4K Video|HD Video|1080p|720p).*?[\)\]]", ""),
+            ("title", r"\s{2,}", " "),
+        ],
         "outtmpl": f"{save_path}/%(title)s.%(ext)s",
         "merge_output_format": config["video_container"],
         "postprocessors": postprocessors,
@@ -63,11 +98,21 @@ def _run_download_video(download_id: str, url: str, config: dict):
         "progress_hooks": [_make_progress_hook(download_id)],
         "quiet": True,
         "no_warnings": True,
+        "no_color": True,
     }
 
     try:
         with YoutubeDL(opts) as ydl:
-            ydl.download([url])
+            # 1. Extract metadata first (without downloading)
+            info = ydl.extract_info(url, download=False)
+            
+            # 2. Clean the title string in Python
+            info['title'] = _clean_title(info.get('title', 'video'))
+            
+            # 3. Process the download using the cleaned info dict
+            # This ensures outtmpl uses the modified title
+            ydl.process_info(info)
+
         with _lock:
             if download_status.get(download_id, {}).get("status") != "error":
                 download_status[download_id] = {
@@ -103,17 +148,31 @@ def _run_download_audio(download_id: str, url: str, config: dict):
 
     opts = {
         "format": "bestaudio/best",
+        # Aggressively clean the title of common tags and brackets
+        "replace_in_metadata": [
+            ("title", r"(?i)\s*[\(\[][^\]\)]*(?:Official|Audio|Lyric|Music|Explicit|Video|HD|4K|HQ|Live|Performance|Remastered|Lyrics|Clip|Visualizer|Lyric Video|Audio Video|Music Video|Official Video|Official Audio|4K Video|HD Video|1080p|720p).*?[\)\]]", ""),
+            ("title", r"\s{2,}", " "),
+        ],
         "outtmpl": f"{save_path}/%(title)s.%(ext)s",
         "postprocessors": postprocessors,
         "writethumbnail": embed,
         "progress_hooks": [_make_progress_hook(download_id)],
         "quiet": True,
         "no_warnings": True,
+        "no_color": True,
     }
 
     try:
         with YoutubeDL(opts) as ydl:
-            ydl.download([url])
+            # 1. Extract metadata first (without downloading)
+            info = ydl.extract_info(url, download=False)
+            
+            # 2. Clean the title string in Python
+            info['title'] = _clean_title(info.get('title', 'audio'))
+            
+            # 3. Process the download using the cleaned info dict
+            ydl.process_info(info)
+
         with _lock:
             if download_status.get(download_id, {}).get("status") != "error":
                 download_status[download_id] = {
